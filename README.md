@@ -1,92 +1,133 @@
-# Queue Monitor for macOS — Delivery 1
+# Queue Monitor for macOS
 
-A native macOS rewrite of the Windows `QueueMonitor.ps1`. This is **Delivery 1 of 6**:
-the project scaffold, the CI build, the two-permission gate, and a live list of open
-Chrome windows. No window control and no progress-bar reading yet — those are
-Deliveries 2–6.
+A native macOS rewrite of the Windows `QueueMonitor.ps1`. Complete and ready to
+install — **but never run once.** Nothing below has been tested on a Mac; CI proves
+it compiles and that 96 unit tests pass, and that is all CI can ever prove for an
+app whose real work needs two human-granted permissions.
 
-**Target machine:** MacBook Air 13-inch M3, 8 GB, macOS Tahoe 26.
-Everything is sized for that: ~12 windows, one 13.6-inch screen.
-It is not, and will not be, the 60-window build the Windows laptop runs.
-
----
-
-## What Delivery 1 contains
-
-| File | What it does |
-|---|---|
-| `QueueMonitor/Core/WindowFilter.swift` | Decides which window-server entries are real Chrome windows. Pure — this is what CI can actually prove. |
-| `QueueMonitor/Core/WindowScanner.swift` | Polls **ScreenCaptureKit** once a second for the Chrome window list. |
-| `QueueMonitor/Core/Permissions.swift` | Checks and requests Screen Recording + Accessibility. |
-| `QueueMonitor/Core/ScreenGeometry.swift` | The single place that knows AppKit is y-up and CoreGraphics/Accessibility are y-down. |
-| `QueueMonitor/Core/Settings.swift` | `settings.json` in Application Support, decoded key-by-key so an old file never resets everything. |
-| `QueueMonitor/App/ContentView.swift` | Permission gate, window list, and a state strip that always says what the app is doing. |
-
-**Why ScreenCaptureKit and not `CGWindowListCopyWindowInfo`:** the CGWindow list API is
-deprecated from macOS 15, and ScreenCaptureKit is the sanctioned path on Tahoe for both
-enumeration *and* the pixel capture Delivery 5+ will need. One API, one permission story.
+**Built for:** MacBook Air 13-inch M3 (2024), 8 GB RAM, macOS Tahoe 26, one
+1512 × 982-point screen. Every default is sized for that machine — about a dozen
+windows, not the sixty the Windows laptop runs.
 
 ---
 
-## Step 1 — push it (on the Windows laptop)
+## What it does
 
-1. Create an **empty public** repo at <https://github.com/new>: owner `kanphong-hub`,
-   name `chrome-queue-monitor-mac`. Tick nothing else.
-2. Double-click **`PUSH-TO-GITHUB.bat`**.
-3. Watch <https://github.com/kanphong-hub/chrome-queue-monitor-mac/actions>.
-   - **Green** → Artifacts → download `QueueMonitor-dmg`.
-   - **Red** → Artifacts → download `build-log`, send the first error back.
-     A red first build is normal and costs nothing.
+1. **Setup** — pick Chrome profiles from Chrome's own list, set the queue URL,
+   set a free-RAM floor, choose whether to keep logins or run Incognito.
+2. **Launch** — opens the profiles **one at a time**, waiting for each window to
+   appear so it knows which window belongs to which profile. Stops when free RAM
+   drops below the floor.
+3. **Dashboard** — a tile per window. Click a tile to bring that window forward.
+   Five arrange modes (Grid, L→R, R→L, T→B, Both) with an overlap slider and
+   paging. When a window's title stops matching the queue, its tile flashes green
+   and the window is raised.
 
-For later fixes, double-click **`UPDATE-AND-PUSH.bat`** instead.
+**Not included, on purpose:** progress-bar pixel reading. It is the highest-risk
+piece (60 occluded ScreenCaptureKit captures a second is unproven) and it is
+currently broken on the Windows build too. It comes after this one is proven.
 
-## Step 2 — install it (on the Mac)
-
-1. Open `QueueMonitor.dmg`, drag **QueueMonitor** to Applications.
-2. First launch: Gatekeeper blocks it (the app is ad-hoc signed, not notarized —
-   no $99 Apple membership). Go to **System Settings → Privacy & Security → Open Anyway**.
-3. The app opens on the **permission panel**.
-
-## Step 3 — grant the two permissions
-
-- **Screen Recording** — press *Grant…*, toggle **QueueMonitor** on.
-  **Then quit the app with ⌘Q and open it again.** macOS does not apply this grant to a
-  running process; this is macOS behaviour, not a bug.
-- **Accessibility** — press *Grant…*, toggle **QueueMonitor** on. Takes effect immediately.
-- Press **Recheck**.
+**Boundaries carried over from Windows, not negotiable:** no synthesized clicks,
+no auto-pressing "Yes, I'm here", cooperative window close only (it presses the
+window's own red button, never kills Chrome), and no automation-masking flags.
 
 ---
 
-## Acceptance checks — Delivery 1 is done when all five pass
+## Step 1 — push it (Windows laptop)
 
-Only you can run these. CI compiles the app and runs 27 unit tests; it cannot prove a
-single one of the checks below, because Accessibility and Screen Recording can only be
-granted by a human and the permission database is SIP-protected.
+Already pushed once. For this version, just double-click **`UPDATE-AND-PUSH.bat`**.
 
-1. **Neither permission granted:** both rows show a red ✕, and each *Grant…* button
-   opens System Settings at the right pane.
-2. **Accessibility only:** the state strip shows `SCREEN REC OFF`, and the app stays on
-   the permission panel rather than showing an empty list.
-3. **Both granted, app restarted:** every open Chrome window appears with its **real
-   title**, its size, and a `#id`.
-4. **Live:** open a new Chrome window, or switch its tab — the list updates within
-   about a second. Close one — it disappears.
-5. **Nothing else leaks in:** Safari, Finder, Mail and Notes windows do **not** appear.
+Watch <https://github.com/kanphong-hub/chrome-queue-monitor-mac/actions>.
 
-If check 3 shows windows but every title is blank, the state strip will say
-`TITLES BLANK — RESTART THE APP`. That is the Screen Recording restart, not a bug.
+- **Green** → open the run → Artifacts → download **`QueueMonitor-dmg`**.
+- **Red** → Artifacts → download **`build-log`**, send me the first error.
 
-Send back: whether it built, which of the five passed, and the exact Xcode/CI error
-text for anything that failed.
+## Step 2 — install (Mac)
+
+1. Open `QueueMonitor.dmg`, drag **QueueMonitor** into Applications.
+2. First launch, Gatekeeper blocks it — the app is ad-hoc signed, not notarized
+   (no $99 Apple membership). **System Settings → Privacy & Security → Open Anyway.**
+
+## Step 3 — the two permissions
+
+- **Screen Recording** → *Grant…* → toggle QueueMonitor on → **quit with ⌘Q and
+  reopen**. macOS does not apply this grant to a running process. This is macOS,
+  not a bug.
+- **Accessibility** → *Grant…* → toggle on. Takes effect immediately.
+- Press **Recheck permissions**.
+
+Without Screen Recording, every window title is blank. Without Accessibility,
+nothing can be raised, moved or closed — and the app will say so in words rather
+than doing nothing.
 
 ---
 
-## What is NOT in this delivery
+## Saturday runbook — 12 checks, in order
 
-Window raising, arranging, profile launching, the breakthrough alarm, and progress-bar
-capture. Deliveries 2–6, in that order, each gated on the previous one passing its
-checks on the real Mac.
+Do them in this order; each builds on the last. Note the check number and what
+you saw for anything that fails.
 
-Boundaries carried over from the Windows build and not up for negotiation: no
-synthesized clicks across windows, no auto-pressing "Yes, I'm here", cooperative window
-close only, and no automation-masking flags.
+**Permissions**
+
+1. With neither granted, both rows show a red ✕ and each *Grant…* opens the right
+   System Settings pane.
+2. With both granted and the app restarted, the state strip reads
+   `SCREEN REC ON` and `ACCESSIBILITY ON`.
+
+**Setup**
+
+3. The profile list shows your real Chrome profiles, sorted so *Profile 2* comes
+   before *Profile 10*. Thai names are readable, not boxes.
+4. The memory line names a plausible amount of free RAM and a sane number of
+   windows. Compare it against Activity Monitor → Memory.
+
+**Launch** — start with **three** profiles, not twelve.
+
+5. Press START. Each profile opens one window and the log line reads
+   `opened Profile N → window #1234`. **This is the check that matters most:**
+   confirm profile 2 and profile 3 really opened *their own* profiles, not three
+   copies of the first. (Chrome's `--profile-directory` is silently dropped by
+   the wrong launch API — that exact bug shipped in Profile Maker.)
+6. Set the RAM floor absurdly high (say 90000) and press START again. It must
+   stop on the first profile and show an orange `STOPPED — only … MB available`
+   box, and it must **not** jump to the dashboard on its own.
+
+**Dashboard**
+
+7. Each tile carries the right profile name. Click one — that window comes to the
+   front.
+8. Press **Arrange** in Grid. The windows tile the screen with no gaps and none
+   escapes off an edge.
+9. Switch to **R→L** and drag the overlap slider up. Windows should get *bigger*
+   as overlap increases, the first window should sit against the right edge, and
+   the first window should end up on top.
+10. Open twelve windows. The page label should read `page 1/2` **before** you
+    press Arrange, and ◀ ▶ should move between the two pages.
+
+**Detection** — the whole point.
+
+11. With three or more windows on the same page, the toolbar should show
+    `Queue title: …` naming that page. Navigate ONE window somewhere else by
+    hand: its tile turns green, `THROUGH` appears, and the window is raised.
+12. Now navigate *most* of them away, so the majority is off the queue page. The
+    windows still on the original page must **stay grey**. (Getting this wrong
+    inverts the whole board mid-drop — it is the single worst bug this version
+    fixes.)
+
+**If something is wrong, send me `queue-log.txt`.** It is at
+`~/Library/Application Support/QueueMonitor/queue-log.txt` — in Finder, press
+⇧⌘G and paste that path. It records the refusals as well as the actions, so a
+step that silently did nothing still leaves a line saying why.
+
+---
+
+## What CI proves, and what it does not
+
+The 96 unit tests cover the layout arithmetic, breakthrough detection, the
+settings format, the Chrome profile parser, the launch argument list, the memory
+maths and the state machine. They run on every push.
+
+They cannot prove a single thing about raising, moving, capturing or titling a
+real window, because Accessibility and Screen Recording can only be granted by a
+person and the permission database is SIP-protected. That is what the runbook
+above is for.

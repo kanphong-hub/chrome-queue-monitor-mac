@@ -6,3 +6,4 @@ build/
 xcuserdata/
 *.dmg
 QueueMonitor-Mac-Source-*.zip
+_deliveries/

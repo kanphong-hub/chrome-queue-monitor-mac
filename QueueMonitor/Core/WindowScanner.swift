@@ -28,16 +28,35 @@ final class WindowScanner: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var lastScan: Date?
 
+    /// Called on the main actor after every poll. `MonitorModel` uses this
+    /// instead of a Combine subscription so the whole update — windows,
+    /// breakthrough detection, logging — happens in one place, in order.
+    var onUpdate: ((ScanResult) -> Void)?
+
     private var timer: Timer?
     /// A poll in flight. Without this a slow fetch on a loaded 8 GB machine
     /// would stack up one Task per tick until the app stalls.
     private var inFlight = false
+    /// When the in-flight poll started. `SCShareableContent` can hang while the
+    /// window server is busy — which is exactly when twelve Chrome windows are
+    /// being created. Without a watchdog the flag would stay true forever, every
+    /// later tick would return immediately, and the dashboard would freeze on
+    /// stale titles with no error shown: a wedged scanner that looks identical
+    /// to a stable one.
+    private var inFlightSince: Date?
+    static let watchdogSeconds: TimeInterval = 8
 
     var titlesVisible: Bool { windows.contains { $0.hasTitle } }
 
     /// True when the process was launched by `xcodebuild test`. The test bundle
     /// is app-hosted, so the real app starts on the CI runner; polling there
     /// would fire a TCC-gated capture attempt every second for the whole run.
+    /// Same check, callable from anywhere (AppLog writes on its own queue).
+    nonisolated static var isRunningTestsNonIsolated: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.environment["XCTestSessionIdentifier"] != nil
+    }
+
     static var isRunningTests: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             || ProcessInfo.processInfo.environment["XCTestSessionIdentifier"] != nil
@@ -60,15 +79,30 @@ final class WindowScanner: ObservableObject {
         timer = nil
     }
 
+    /// Seconds since the last completed poll, or nil if none has finished.
+    var secondsSinceLastScan: TimeInterval? {
+        lastScan.map { Date().timeIntervalSince($0) }
+    }
+
     func scan() {
-        guard !inFlight else { return }
+        if inFlight {
+            guard let since = inFlightSince,
+                  Date().timeIntervalSince(since) > WindowScanner.watchdogSeconds
+            else { return }
+            AppLog.shared.write("WATCHDOG: a window-list poll has been stuck for "
+                                + "\(Int(Date().timeIntervalSince(since)))s — starting a fresh one")
+            lastError = "The window list stopped responding; retrying."
+        }
         inFlight = true
+        inFlightSince = Date()
         Task { @MainActor in
             let result = await WindowScanner.fetch()
             self.inFlight = false
+            self.inFlightSince = nil
             self.windows = result.windows
             self.lastError = result.error
             self.lastScan = Date()
+            self.onUpdate?(result)
         }
     }
 
