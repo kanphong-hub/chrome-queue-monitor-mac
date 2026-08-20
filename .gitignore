@@ -1,0 +1,8 @@
+.worktrees/
+.DS_Store
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+*.dmg
+QueueMonitor-Mac-Source-*.zip

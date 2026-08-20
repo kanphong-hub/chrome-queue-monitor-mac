@@ -1,0 +1,123 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcodebuild -list -project QueueMonitor.xcodeproj
+
+      - name: Build (Release)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project QueueMonitor.xcodeproj \
+            -scheme QueueMonitor \
+            -configuration Release \
+            -destination 'platform=macOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build.log
+
+      - name: Test (Debug)
+        run: |
+          set -o pipefail
+          rm -rf TestResults.xcresult
+          xcodebuild \
+            -project QueueMonitor.xcodeproj \
+            -scheme QueueMonitor \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath TestResults.xcresult \
+            test 2>&1 | tee -a build.log
+
+      - name: Show test failure details
+        if: always()
+        run: |
+          if [ -d TestResults.xcresult ]; then
+            {
+              echo ""
+              echo "===================== TEST RESULT DETAIL ====================="
+              xcrun xcresulttool get test-results summary --path TestResults.xcresult 2>&1 || true
+              echo "-------------------------------------------------------------"
+              xcrun xcresulttool get test-results tests --path TestResults.xcresult 2>&1 || true
+              echo "============================================================="
+            } | tee -a build.log
+          else
+            echo "No TestResults.xcresult produced." | tee -a build.log
+          fi
+
+      - name: Package DMG
+        run: |
+          set -euo pipefail
+          APP_PATH="build/Build/Products/Release/QueueMonitor.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "QueueMonitor.app not found at $APP_PATH"
+            find build/Build/Products -maxdepth 3 -name "*.app" || true
+            exit 1
+          fi
+
+          codesign --force --deep --sign - "$APP_PATH"
+
+          STAGING_DIR="dmg-staging"
+          rm -rf "$STAGING_DIR"
+          mkdir -p "$STAGING_DIR"
+          cp -R "$APP_PATH" "$STAGING_DIR/"
+          ln -s /Applications "$STAGING_DIR/Applications"
+
+          hdiutil create \
+            -volname "Queue Monitor" \
+            -srcfolder "$STAGING_DIR" \
+            -ov \
+            -format UDZO \
+            QueueMonitor.dmg
+
+      - name: Zip .app for artifact upload
+        if: always()
+        run: |
+          APP_PATH="build/Build/Products/Release/QueueMonitor.app"
+          if [ -d "$APP_PATH" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" QueueMonitor-app.zip
+          fi
+
+      - name: Upload DMG
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: QueueMonitor-dmg
+          path: QueueMonitor.dmg
+          if-no-files-found: ignore
+
+      - name: Upload .app (zipped)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: QueueMonitor-app
+          path: QueueMonitor-app.zip
+          if-no-files-found: ignore
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
